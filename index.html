@@ -1,87 +1,311 @@
-function parseKakao() {
-    const raw = document.getElementById('kakaoInput').value;
-    if (!raw.trim()) return;
-    const lines = raw.split('\n');
-    let currentYear = new Date().getFullYear();
-    let contextDate = null;
-    let updatedDates = new Set();
-
-    lines.forEach(line => {
-      const l = line.trim();
-      if (!l) return;
-
-      // 1. 연도 포함 날짜 감지 (예: 2026년 8월 9일, 2026.08.09)
-      const fullMatch = l.match(/(20\d{2})\s*[년.\-\/]\s*(\d{1,2})\s*[월.\-\/]\s*(\d{1,2})/);
-      if (fullMatch) {
-        currentYear = fullMatch[1];
-        contextDate = `${currentYear}-${fullMatch[2].padStart(2,'0')}-${fullMatch[3].padStart(2,'0')}`;
-      }
-
-      // 2. 월/일 형식 감지 (줄 맨 앞 또는 공백/구분자 뒤의 M/D, M.D, M월 D일)
-      let targetDate = contextDate;
-      const shortMatch = l.match(/(?:^|[\s:(\[])(\d{1,2})\s*[\/\.월]\s*(\d{1,2})\s*일?(?=$|[\s:)\]])/);
-      if (shortMatch && !fullMatch) {
-        targetDate = `${currentYear}-${shortMatch[1].padStart(2,'0')}-${shortMatch[2].padStart(2,'0')}`;
-      }
-      if (!targetDate) return;
-
-      // 날짜 및 시각 표기 제거 후 본문만 남김
-      const clean = l
-        .replace(/(20\d{2})\s*[년.\-\/]\s*(\d{1,2})\s*[월.\-\/]\s*(\d{1,2})\s*일?/g, ' ')
-        .replace(/(?:^|[\s:(\[])(\d{1,2})\s*[\/\.월]\s*(\d{1,2})\s*일?(?=$|[\s:)\]])/g, ' ')
-        .replace(/\b(오전|오후)?\s*\d{1,2}:\d{2}(:\d{2})?\b/g, ' ');
-
-      // 3. 몸무게 추출 (30.0 ~ 199.9 사이 소수점 1~2자리 숫자, kg 단위 유무 무관)
-      const wMatch = clean.match(/(?:^|[^\d.])([3-9]\d\.\d{1,2}|1\d\d\.\d{1,2})(?=\s*kg|[^\d.]|$)/i);
-
-      // 4. 마운자로 투약 여부 감지
-      const hasShot = /마운자로\s*0|마운자로/i.test(clean);
-
-      // 5. 식사/메모 텍스트 추출 (날짜, 몸무게, '마운자로0', '밤/낮/귀국후' 등 키워드 정리)
-      const mealCandidate = clean
-        .replace(/(?:^|[^\d.])([3-9]\d\.\d{1,2}|1\d\d\.\d{1,2})(?=\s*kg|[^\d.]|$)/gi, ' ')
-        .replace(/마운자로\s*0?/gi, ' ')
-        .replace(/\b(귀국후|아침|점심|저녁|밤|낮)\b/g, ' ')
-        .replace(/[:\-]+$/g, '')
-        .replace(/\s+/g, ' ')
-        .trim();
-
-      const day = ensureDay(targetDate);
-      let touched = false;
-
-      if (wMatch) {
-        day.weight = parseFloat(wMatch[1]);
-        touched = true;
-      }
-
-      if (hasShot && day.shots.length === 0) {
-        const timeGuess = /밤/.test(l) ? '21:00' : (/낮/.test(l) ? '13:00' : '09:00');
-        day.shots.push({
-          id: Date.now() + Math.random(),
-          time: timeGuess,
-          dose: settings.defaultDose || '2.5',
-          site: settings.defaultSite || '복부(좌)',
-          memo: mealCandidate || '과거 투약 일괄등록'
-        });
-        touched = true;
-      } else if (mealCandidate && mealCandidate.length >= 2) {
-        const timeGuess = /밤/.test(l) ? '21:00' : (/낮/.test(l) ? '13:00' : '12:00');
-        const exists = day.meals.some(m => m.text === mealCandidate);
-        if (!exists) {
-          day.meals.push({
-            id: Date.now() + Math.random(),
-            time: timeGuess,
-            type: '일반식',
-            text: mealCandidate
-          });
-          touched = true;
-        }
-      }
-
-      if (touched) updatedDates.add(targetDate);
-    });
-
-    saveDB();
-    renderDay();
-    document.getElementById('importResult').textContent = `✅ ${updatedDates.size}개 날짜의 기록이 반영되었습니다.`;
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="마운자로 트래커">
+<title>마운자로 트래커</title>
+<style>
+  :root {
+    --bg: #F8FAFC;
+    --card: #FFFFFF;
+    --text: #0F172A;
+    --sub: #64748B;
+    --border: #E2E8F0;
+    --primary: #2563EB;
+    --primary-light: #EFF6FF;
+    --teal: #0D9488;
+    --teal-light: #F0FDFA;
   }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body {
+    margin: 0; padding: 0 0 88px 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Pretendard", sans-serif;
+    background: var(--bg); color: var(--text);
+  }
+  header {
+    position: sticky; top: 0; z-index: 10;
+    background: rgba(255,255,255,0.94); backdrop-filter: blur(10px);
+    padding: 14px 18px; border-bottom: 1px solid var(--border);
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  header h1 { margin: 0; font-size: 18px; font-weight: 700; letter-spacing: -0.3px; }
+  .date-picker {
+    border: 1px solid var(--border); background: var(--bg); color: var(--text);
+    padding: 6px 10px; border-radius: 8px; font-size: 13px; font-weight: 600;
+  }
+  .container { padding: 14px 16px; max-width: 540px; margin: 0 auto; }
+  .card {
+    background: var(--card); border-radius: 16px; padding: 16px;
+    margin-bottom: 12px; border: 1px solid var(--border);
+    box-shadow: 0 1px 2px rgba(15,23,42,0.03);
+  }
+  .card-title {
+    font-size: 15px; font-weight: 700; margin: 0 0 12px 0;
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  .badge {
+    font-size: 11px; padding: 3px 8px; border-radius: 99px;
+    background: var(--primary-light); color: var(--primary); font-weight: 700;
+  }
+  .badge-teal { background: var(--teal-light); color: var(--teal); }
+  .meal-tag {
+    display: inline-block; font-size: 11px; padding: 2px 7px; border-radius: 6px;
+    font-weight: 700; margin-right: 6px; vertical-align: middle;
+  }
+  .meal-clean { background: #ECFDF5; color: #059669; }
+  .meal-normal { background: #EFF6FF; color: #2563EB; }
+  .meal-binge { background: #FEF2F2; color: #DC2626; }
+  .row { display: flex; gap: 8px; align-items: center; }
+  .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 10px; }
+  input[type="number"], input[type="text"], input[type="time"], select, textarea {
+    width: 100%; padding: 10px 12px; border: 1px solid var(--border);
+    border-radius: 10px; font-size: 14px; background: #fff; color: var(--text);
+    outline: none;
+  }
+  input:focus, textarea:focus, select:focus { border-color: var(--primary); }
+  .field-lbl { font-size: 11px; color: var(--sub); display: block; margin-bottom: 3px; }
+  .btn {
+    border: none; border-radius: 10px; padding: 10px 14px;
+    font-size: 13px; font-weight: 700; cursor: pointer; white-space: nowrap;
+  }
+  .btn-primary { background: var(--primary); color: #fff; }
+  .btn-teal { background: var(--teal); color: #fff; }
+  .btn-outline { background: #fff; border: 1px solid var(--border); color: var(--text); }
+  .btn-sm { padding: 7px 10px; font-size: 12px; }
+  .chip-group { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+  .chip {
+    padding: 6px 11px; border-radius: 99px; border: 1px solid var(--border);
+    background: #fff; font-size: 12px; color: var(--sub); cursor: pointer;
+  }
+  .chip.active {
+    background: var(--primary-light); border-color: var(--primary);
+    color: var(--primary); font-weight: 700;
+  }
+  .log-item {
+    display: flex; justify-content: space-between; align-items: flex-start;
+    padding: 9px 0; border-bottom: 1px solid #F1F5F9; font-size: 13px;
+  }
+  .log-item:last-child { border-bottom: none; padding-bottom: 0; }
+  .log-time { font-size: 12px; color: var(--sub); font-weight: 600; margin-right: 8px; }
+  .del-btn { color: #CBD5E1; background: none; border: none; font-size: 15px; padding: 0 4px; cursor: pointer; }
+  .stat-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 12px; }
+  .stat-box { background: var(--bg); padding: 10px; border-radius: 12px; text-align: center; }
+  .stat-box .val { font-size: 16px; font-weight: 700; margin-top: 3px; }
+  .stat-box .lbl { font-size: 11px; color: var(--sub); }
+  .info-box {
+    background: var(--teal-light); border: 1px solid #CCFBF1; color: #115E59;
+    padding: 10px 12px; border-radius: 12px; font-size: 12px; line-height: 1.5;
+  }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  th, td { padding: 8px 6px; border-bottom: 1px solid #F1F5F9; text-align: left; }
+  th { color: var(--sub); font-weight: 700; background: var(--bg); }
+  canvas { width: 100%; height: 200px; display: block; }
+
+  nav {
+    position: fixed; bottom: 0; left: 0; right: 0; height: 68px;
+    background: #fff; border-top: 1px solid var(--border);
+    display: flex; justify-content: space-around; align-items: center;
+    padding-bottom: env(safe-area-inset-bottom); z-index: 20;
+  }
+  nav button {
+    background: none; border: none; color: var(--sub); font-size: 11px;
+    display: flex; flex-direction: column; align-items: center; gap: 3px; font-weight: 600;
+  }
+  nav button.active { color: var(--primary); }
+  nav button span.icon { font-size: 19px; }
+  .tab-page { display: none; }
+  .tab-page.active { display: block; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>💉 마운자로 트래커</h1>
+  <input type="date" id="currentDate" class="date-picker">
+</header>
+
+<div class="container">
+  <!-- TAB 1: 오늘 기록 -->
+  <div id="tab-today" class="tab-page active">
+    <div class="card">
+      <div class="card-title">
+        <span>⚖️ 몸무게 · 체성분 · 루틴</span>
+        <span class="badge" id="weightDiffBadge">기록 전</span>
+      </div>
+      <div class="grid-3">
+        <div>
+          <label class="field-lbl">몸무게 (kg)</label>
+          <input type="number" id="weightInput" step="0.1" placeholder="54.2">
+        </div>
+        <div>
+          <label class="field-lbl">체지방률 (%)</label>
+          <input type="number" id="fatInput" step="0.1" placeholder="24.5">
+        </div>
+        <div>
+          <label class="field-lbl">골격근량 (kg)</label>
+          <input type="number" id="muscleInput" step="0.1" placeholder="20.1">
+        </div>
+      </div>
+      <div class="row" style="margin-bottom:10px;">
+        <button class="btn btn-primary" style="width:100%;" onclick="saveBodyMetrics()">체중·체성분 저장</button>
+      </div>
+      <div class="chip-group" id="routineChips" style="margin-bottom:0;">
+        <div class="chip" data-val="물 2L" onclick="toggleRoutine(this)">💧 물 2L</div>
+        <div class="chip" data-val="단백질 충분" onclick="toggleRoutine(this)">🥩 단백질</div>
+        <div class="chip" data-val="운동 완료" onclick="toggleRoutine(this)">🏃 운동</div>
+        <div class="chip" data-val="식욕 저하" onclick="toggleRoutine(this)">🤐 식욕저하</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">
+        <span>💉 마운자로 투약 & 부위 메모</span>
+        <span class="badge badge-teal" id="lastShotBadge">기록 없음</span>
+      </div>
+      <div class="chip-group" id="doseChips">
+        <div class="chip active" data-val="2.5">2.5mg</div>
+        <div class="chip" data-val="5">5mg</div>
+        <div class="chip" data-val="7.5">7.5mg</div>
+        <div class="chip" data-val="10">10mg</div>
+        <div class="chip" data-val="12.5">12.5mg</div>
+        <div class="chip" data-val="15">15mg</div>
+      </div>
+      <div class="chip-group" id="siteChips">
+        <div class="chip active" data-val="복부(좌)">복부(좌)</div>
+        <div class="chip" data-val="복부(우)">복부(우)</div>
+        <div class="chip" data-val="허벅지(좌)">허벅지(좌)</div>
+        <div class="chip" data-val="허벅지(우)">허벅지(우)</div>
+        <div class="chip" data-val="팔뚝(좌)">팔뚝(좌)</div>
+        <div class="chip" data-val="팔뚝(우)">팔뚝(우)</div>
+      </div>
+      <div class="row" style="margin-bottom:8px;">
+        <input type="time" id="shotTime" style="width:125px;">
+        <input type="text" id="shotMemo" placeholder="투약 부위/느낌 메모">
+        <button class="btn btn-teal" onclick="addShot()">기록</button>
+      </div>
+      <div id="shotList"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-title"><span>🥗 식사 메모 & 식단 체크</span></div>
+      <div class="chip-group" id="mealTypeChips">
+        <div class="chip active" data-val="클린식">🥗 클린식</div>
+        <div class="chip" data-val="일반식">🍚 일반식</div>
+        <div class="chip" data-val="폭식">🍔 폭식</div>
+      </div>
+      <div class="row" style="margin-bottom:8px;">
+        <input type="time" id="mealTime" style="width:125px;">
+        <input type="text" id="mealText" placeholder="몇 시에 무엇을 먹었는지 메모">
+        <button class="btn btn-primary" onclick="addMeal()">추가</button>
+      </div>
+      <div id="mealList"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-title"><span>✨ 컨디션 & 💩 배변</span></div>
+      <div class="chip-group" id="condChips">
+        <div class="chip" data-val="😊 상쾌">😊 상쾌</div>
+        <div class="chip" data-val="😐 무난">😐 무난</div>
+        <div class="chip" data-val="🤢 울렁거림">🤢 울렁거림</div>
+        <div class="chip" data-val="😴 피곤함">😴 피곤함</div>
+        <div class="chip" data-val="🤐 식욕없음">🤐 식욕없음</div>
+      </div>
+      <div class="row" style="margin-bottom:12px;">
+        <input type="text" id="condMemo" placeholder="컨디션 상세 메모">
+        <button class="btn btn-outline" onclick="saveCondition()">저장</button>
+      </div>
+      <div id="condDisplay" style="font-size:12px; color:var(--primary); margin-bottom:12px;"></div>
+      <div class="row">
+        <button class="btn btn-outline btn-sm" style="flex:1;" onclick="addPoop('정상')">💩 정상</button>
+        <button class="btn btn-outline btn-sm" style="flex:1;" onclick="addPoop('딱딱/변비')">🧱 변비</button>
+        <button class="btn btn-outline btn-sm" style="flex:1;" onclick="addPoop('묽음/설사')">💧 묽음</button>
+      </div>
+      <div id="poopList" style="margin-top:8px;"></div>
+    </div>
+  </div>
+
+  <!-- TAB 2: 농도 · 체중/체성분 추이 · 주차별 감량률 -->
+  <div id="tab-level" class="tab-page">
+    <div class="card">
+      <div class="card-title">
+        <span>🧪 반감기(5일) 체내 농도 추정</span>
+        <span class="badge badge-teal" id="estLevelBadge">추정치: 0.00mg</span>
+      </div>
+      <div class="stat-grid">
+        <div class="stat-box"><div class="lbl">오늘 추정 농도</div><div class="val" id="statTodayConc" style="color:var(--teal);">-</div></div>
+        <div class="stat-box"><div class="lbl">다음 투약 예정</div><div class="val" id="statNextShot">-</div></div>
+        <div class="stat-box"><div class="lbl">보유 펜 재고</div><div class="val" id="statPenStock">-</div></div>
+      </div>
+      <canvas id="concChart" width="600" height="260"></canvas>
+      <div class="info-box" style="margin-top:10px;">
+        터제파타이드 평균 반감기(약 5일) 기준 누적 추정 곡선입니다.
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title"><span>📈 체중 & 투약일 추이</span></div>
+      <div class="stat-grid">
+        <div class="stat-box"><div class="lbl">시작 체중</div><div class="val" id="statStart">-</div></div>
+        <div class="stat-box"><div class="lbl">현재 체중</div><div class="val" id="statCurrent">-</div></div>
+        <div class="stat-box"><div class="lbl">총 변화</div><div class="val" id="statDiff" style="color:var(--primary);">-</div></div>
+      </div>
+      <canvas id="weightChart" width="600" height="260"></canvas>
+    </div>
+
+    <div class="card">
+      <div class="card-title"><span>💪 체성분 변화 (체지방률 · 골격근량)</span></div>
+      <canvas id="compChart" width="600" height="260"></canvas>
+      <div style="font-size:11px; color:var(--sub); text-align:center; margin-top:6px;">
+        🟠 주황선: 체지방률(%) / 🟢 초록선: 골격근량(kg)
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title"><span>📊 주차별 평균 감량률 요약</span></div>
+      <div id="weeklySummaryTable"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-title"><span>📋 날짜별 기록 요약</span></div>
+      <div id="historyList"></div>
+    </div>
+  </div>
+
+  <!-- TAB 3: 퀵펜 계산기 & 재고 설정 -->
+  <div id="tab-pen" class="tab-page">
+    <div class="card">
+      <div class="card-title"><span>🖱️ 퀵펜(KwikPen) 클릭 계산기</span></div>
+      <p style="font-size:12px; color:var(--sub); margin-top:0;">
+        60클릭 = 1회 정량(1.0배) 기준으로 용량별 클릭 수를 계산합니다.
+      </p>
+      <div class="row" style="margin-bottom:10px;">
+        <div style="flex:1;">
+          <label class="field-lbl">펜 1회 정량(mg)</label>
+          <select id="penStrength" onchange="calcClicks()">
+            <option value="2.5">2.5mg 펜</option>
+            <option value="5" selected>5mg 펜</option>
+            <option value="7.5">7.5mg 펜</option>
+            <option value="10">10mg 펜</option>
+            <option value="12.5">12.5mg 펜</option>
+            <option value="15">15mg 펜</option>
+          </select>
+        </div>
+        <div style="flex:1;">
+          <label class="field-lbl">목표 투약량(mg)</label>
+          <input type="number" id="targetDose" step="0.5" value="2.5" oninput="calcClicks()">
+        </div>
+      </div>
+      <div class="info-box" id="clickResultBox" style="font-size:14px; font-weight:700; text-align:center;">
+        필요 클릭 수: 30 클릭 (0.5회분)
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title"><span>📦 펜 재고 & 투약 주기 설정</span></div>
+      <div class="row" style="margin-bottom:10px;">
+        <div style="flex:1;">
+          <label class="field-lbl">보유 펜 개수</label>
+          <input type="number" id="penStockInput" min="0" value
