@@ -340,7 +340,7 @@
       <p style="font-size:12px; color:var(--sub); line-height:1.5; margin-top:0;">
         카카오톡 '나에게 보내기'나 메모에 적어둔 <b>날짜, 몸무게, '마운자로0'</b> 내용을 붙여넣으세요.
       </p>
-      <textarea id="kakaoInput" rows="9" placeholder="예시)&#10;8/9 62.5 마운자로0&#10;8/10 61.7&#10;9/8 밤 엽떡&#10;9/20 귀국후 낮 57.8 마운자로0"></textarea>
+      <textarea id="kakaoInput" rows="9" placeholder="예시)&#10;8/9 62.5, 마운자로0&#10;8/10 61.7&#10;11/21 55&#10;12/12 56.6, 마운자로0"></textarea>
       <div class="row" style="margin-top:10px;">
         <button class="btn btn-primary" style="width:100%;" onclick="parseKakao()">과거 기록 일괄 반영하기</button>
       </div>
@@ -552,32 +552,47 @@
       const l = line.trim();
       if (!l) return;
 
+      // 1. 연도 포함 날짜 감지 (예: 2026년 8월 9일, 2026.08.09)
       const fullMatch = l.match(/(20\d{2})\s*[년.\-\/]\s*(\d{1,2})\s*[월.\-\/]\s*(\d{1,2})/);
       if (fullMatch) {
         currentYear = fullMatch[1];
-        contextDate = `${currentYear}-${fullMatch[2].padStart(2,'0')}-${fullMatch[3].padStart(2,'0')}`;
+        const mNum = parseInt(fullMatch[2], 10);
+        const dNum = parseInt(fullMatch[3], 10);
+        if (mNum >= 1 && mNum <= 12 && dNum >= 1 && dNum <= 31) {
+          contextDate = `${currentYear}-${String(mNum).padStart(2,'0')}-${String(dNum).padStart(2,'0')}`;
+        }
       }
 
+      // 2. 월/일 형식 감지 (M/D, M.D, M월 D일)
       let targetDate = contextDate;
-      const shortMatch = l.match(/(?:^|[\s:(\[])(\d{1,2})\s*[\/\.월]\s*(\d{1,2})\s*일?(?=$|[\s:)\]])/);
+      const shortMatch = l.match(/(?:^|[\s:(\[])(\d{1,2})\s*[\/\.월]\s*(\d{1,2})\s*일?(?=$|[\s,;:)\]])/);
       if (shortMatch && !fullMatch) {
-        targetDate = `${currentYear}-${shortMatch[1].padStart(2,'0')}-${shortMatch[2].padStart(2,'0')}`;
+        const mNum = parseInt(shortMatch[1], 10);
+        const dNum = parseInt(shortMatch[2], 10);
+        if (mNum >= 1 && mNum <= 12 && dNum >= 1 && dNum <= 31) {
+          targetDate = `${currentYear}-${String(mNum).padStart(2,'0')}-${String(dNum).padStart(2,'0')}`;
+        }
       }
       if (!targetDate) return;
 
+      // 날짜·시각 표기 제거 후 쉼표·콜론을 공백으로 치환
       const clean = l
-        .replace(/(20\d{2})\s*[년.\-\/]\s*(\d{1,2})\s*[월.\-\/]\s*(\d{1,2})\s*일?/g, ' ')
-        .replace(/(?:^|[\s:(\[])(\d{1,2})\s*[\/\.월]\s*(\d{1,2})\s*일?(?=$|[\s:)\]])/g, ' ')
-        .replace(/\b(오전|오후)?\s*\d{1,2}:\d{2}(:\d{2})?\b/g, ' ');
+        .replace(/(20\d{2})\s*[년.\-\/]\s*\d{1,2}\s*[월.\-\/]\s*\d{1,2}\s*일?/g, ' ')
+        .replace(/(?:^|[\s:(\[])\d{1,2}\s*[\/\.월]\s*\d{1,2}\s*일?(?=$|[\s,;:)\]])/g, ' ')
+        .replace(/\b(오전|오후)?\s*\d{1,2}:\d{2}(:\d{2})?\b/g, ' ')
+        .replace(/[,;:]+/g, ' ');
 
-      const wMatch = clean.match(/(?:^|[^\d.])([3-9]\d\.\d{1,2}|1\d\d\.\d{1,2})(?=\s*kg|[^\d.]|$)/i);
+      // 3. 몸무게 추출 (소수점 포함 또는 30~199 사이 정수 숫자)
+      const wMatch = clean.match(/(?:^|\s)([3-9]\d(?:\.\d{1,2})?|1\d\d(?:\.\d{1,2})?)(?=\s*kg|\s|$)/i);
+
+      // 4. 마운자로 투약 여부 감지
       const hasShot = /마운자로\s*0|마운자로/i.test(clean);
 
+      // 5. 식사/메모 텍스트 추출
       const mealCandidate = clean
-        .replace(/(?:^|[^\d.])([3-9]\d\.\d{1,2}|1\d\d\.\d{1,2})(?=\s*kg|[^\d.]|$)/gi, ' ')
+        .replace(/(?:^|\s)([3-9]\d(?:\.\d{1,2})?|1\d\d(?:\.\d{1,2})?)(?=\s*kg|\s|$)/gi, ' ')
         .replace(/마운자로\s*0?/gi, ' ')
         .replace(/\b(귀국후|아침|점심|저녁|밤|낮)\b/g, ' ')
-        .replace(/[:\-]+$/g, '')
         .replace(/\s+/g, ' ')
         .trim();
 
