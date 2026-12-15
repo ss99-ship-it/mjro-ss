@@ -18,6 +18,8 @@
     --primary-light: #EFF6FF;
     --teal: #0D9488;
     --teal-light: #F0FDFA;
+    --danger: #DC2626;
+    --danger-light: #FEF2F2;
   }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   body {
@@ -73,6 +75,7 @@
   }
   .btn-primary { background: var(--primary); color: #fff; }
   .btn-teal { background: var(--teal); color: #fff; }
+  .btn-danger { background: var(--danger-light); color: var(--danger); border: 1px solid #FECACA; }
   .btn-outline { background: #fff; border: 1px solid var(--border); color: var(--text); }
   .btn-sm { padding: 7px 10px; font-size: 12px; }
   .chip-group { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
@@ -348,14 +351,15 @@
     </div>
 
     <div class="card">
-      <div class="card-title"><span>💾 백업 및 복원</span></div>
-      <div class="row">
+      <div class="card-title"><span>💾 백업 · 복원 · 초기화</span></div>
+      <div class="row" style="margin-bottom:10px;">
         <button class="btn btn-outline" style="flex:1;" onclick="exportData()">JSON 백업</button>
         <label class="btn btn-outline" style="flex:1; text-align:center;">
           JSON 복원
           <input type="file" accept=".json" style="display:none;" onchange="importData(event)">
         </label>
       </div>
+      <button class="btn btn-danger" style="width:100%;" onclick="resetAllData()">🗑️ 전체 데이터 초기화 (모두 지우기)</button>
     </div>
   </div>
 </div>
@@ -381,6 +385,15 @@
     settings.defaultSite = document.getElementById('defaultImportSite').value || '복부(좌)';
     localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
     renderLevelAndCharts();
+  }
+
+  function resetAllData() {
+    if (!confirm('저장된 모든 날짜의 몸무게, 투약, 식사, 컨디션 기록을 지울까요?')) return;
+    db = {};
+    localStorage.removeItem(STORAGE_KEY);
+    renderDay();
+    renderLevelAndCharts();
+    document.getElementById('importResult').textContent = '🗑️ 모든 기록이 초기화되었습니다. 이제 새로 붙여넣어 주세요.';
   }
 
   function getTodayStr() {
@@ -515,6 +528,8 @@
       const lastD = shotDates[shotDates.length - 1];
       const lastS = db[lastD].shots[db[lastD].shots.length - 1];
       lastShotBadge.textContent = `최근: ${lastD.slice(5)} (${lastS.dose}mg·${lastS.site})`;
+    } else {
+      lastShotBadge.textContent = '기록 없음';
     }
 
     document.getElementById('shotList').innerHTML = day.shots.map(s => `
@@ -543,7 +558,7 @@
   function parseKakao() {
     const raw = document.getElementById('kakaoInput').value;
     if (!raw.trim()) return;
-    const lines = raw.split('\n');
+    const lines = raw.split(/\r?\n/);
     let currentYear = new Date().getFullYear();
     let contextDate = null;
     let updatedDates = new Set();
@@ -552,7 +567,6 @@
       const l = line.trim();
       if (!l) return;
 
-      // 1. 연도 포함 날짜 감지 (예: 2026년 8월 9일, 2026.08.09)
       const fullMatch = l.match(/(20\d{2})\s*[년.\-\/]\s*(\d{1,2})\s*[월.\-\/]\s*(\d{1,2})/);
       if (fullMatch) {
         currentYear = fullMatch[1];
@@ -563,7 +577,6 @@
         }
       }
 
-      // 2. 월/일 형식 감지 (M/D, M.D, M월 D일)
       let targetDate = contextDate;
       const shortMatch = l.match(/(?:^|[\s:(\[])(\d{1,2})\s*[\/\.월]\s*(\d{1,2})\s*일?(?=$|[\s,;:)\]])/);
       if (shortMatch && !fullMatch) {
@@ -575,20 +588,15 @@
       }
       if (!targetDate) return;
 
-      // 날짜·시각 표기 제거 후 쉼표·콜론을 공백으로 치환
       const clean = l
         .replace(/(20\d{2})\s*[년.\-\/]\s*\d{1,2}\s*[월.\-\/]\s*\d{1,2}\s*일?/g, ' ')
         .replace(/(?:^|[\s:(\[])\d{1,2}\s*[\/\.월]\s*\d{1,2}\s*일?(?=$|[\s,;:)\]])/g, ' ')
         .replace(/\b(오전|오후)?\s*\d{1,2}:\d{2}(:\d{2})?\b/g, ' ')
         .replace(/[,;:]+/g, ' ');
 
-      // 3. 몸무게 추출 (소수점 포함 또는 30~199 사이 정수 숫자)
       const wMatch = clean.match(/(?:^|\s)([3-9]\d(?:\.\d{1,2})?|1\d\d(?:\.\d{1,2})?)(?=\s*kg|\s|$)/i);
-
-      // 4. 마운자로 투약 여부 감지
       const hasShot = /마운자로\s*0|마운자로/i.test(clean);
 
-      // 5. 식사/메모 텍스트 추출
       const mealCandidate = clean
         .replace(/(?:^|\s)([3-9]\d(?:\.\d{1,2})?|1\d\d(?:\.\d{1,2})?)(?=\s*kg|\s|$)/gi, ' ')
         .replace(/마운자로\s*0?/gi, ' ')
@@ -753,6 +761,10 @@
       document.getElementById('statStart').textContent = `${sW}kg`;
       document.getElementById('statCurrent').textContent = `${cW}kg`;
       document.getElementById('statDiff').textContent = `${diff > 0 ? '+' : ''}${diff}kg`;
+    } else {
+      document.getElementById('statStart').textContent = '-';
+      document.getElementById('statCurrent').textContent = '-';
+      document.getElementById('statDiff').textContent = '-';
     }
     renderWeeklySummary(wDates);
 
