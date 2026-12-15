@@ -107,6 +107,19 @@
   th { color: var(--sub); font-weight: 700; background: var(--bg); }
   canvas { width: 100%; height: 200px; display: block; }
 
+  /* 토스트 팝업 */
+  .toast-popup {
+    position: fixed; left: 50%; bottom: 84px; transform: translateX(-50%) translateY(12px);
+    background: rgba(15, 23, 42, 0.92); color: #fff;
+    padding: 10px 18px; border-radius: 999px; font-size: 13px; font-weight: 700;
+    box-shadow: 0 6px 20px rgba(15, 23, 42, 0.22);
+    opacity: 0; pointer-events: none; transition: opacity 0.2s ease, transform 0.2s ease;
+    z-index: 50; white-space: nowrap;
+  }
+  .toast-popup.show {
+    opacity: 1; transform: translateX(-50%) translateY(0);
+  }
+
   nav {
     position: fixed; bottom: 0; left: 0; right: 0; height: 68px;
     background: #fff; border-top: 1px solid var(--border);
@@ -343,7 +356,7 @@
       <p style="font-size:12px; color:var(--sub); line-height:1.5; margin-top:0;">
         카카오톡 '나에게 보내기'나 메모에 적어둔 <b>날짜, 몸무게, '마운자로0'</b> 내용을 붙여넣으세요.
       </p>
-      <textarea id="kakaoInput" rows="9" placeholder="예시)&#10;8/9 62.5, 마운자로0&#10;8/10 61.7&#10;11/21 55&#10;12/12 56.6, 마운자로0"></textarea>
+      <textarea id="kakaoInput" rows="9" placeholder="예시)&#10;8/9 62.5, 마운자로0&#10;8/10 61.7&#10;11/21 55&#10;12/5 마운자로0"></textarea>
       <div class="row" style="margin-top:10px;">
         <button class="btn btn-primary" style="width:100%;" onclick="parseKakao()">과거 기록 일괄 반영하기</button>
       </div>
@@ -364,6 +377,8 @@
   </div>
 </div>
 
+<div id="toastPopup" class="toast-popup">👌</div>
+
 <nav>
   <button class="active" onclick="switchTab('today', this)"><span class="icon">📝</span>기록</button>
   <button onclick="switchTab('level', this)"><span class="icon">🧪</span>농도·추이</button>
@@ -376,6 +391,17 @@
   const SETTINGS_KEY = 'mounjaro_pro_settings_v2';
   let db = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
   let settings = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{"penStock":1,"shotInterval":7,"defaultDose":"2.5","defaultSite":"복부(좌)"}');
+  let toastTimer = null;
+
+  function showToast(msg = '👌 저장되었어요!') {
+    const el = document.getElementById('toastPopup');
+    el.textContent = msg;
+    el.classList.add('show');
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => {
+      el.classList.remove('show');
+    }, 1400);
+  }
 
   function saveDB() { localStorage.setItem(STORAGE_KEY, JSON.stringify(db)); }
   function saveSettings() {
@@ -385,6 +411,7 @@
     settings.defaultSite = document.getElementById('defaultImportSite').value || '복부(좌)';
     localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
     renderLevelAndCharts();
+    showToast('👌 설정이 저장되었어요!');
   }
 
   function resetAllData() {
@@ -394,6 +421,7 @@
     renderDay();
     renderLevelAndCharts();
     document.getElementById('importResult').textContent = '🗑️ 모든 기록이 초기화되었습니다. 이제 새로 붙여넣어 주세요.';
+    showToast('👌 초기화되었어요!');
   }
 
   function getTodayStr() {
@@ -439,6 +467,7 @@
     day.fat = isNaN(f) ? null : f;
     day.muscle = isNaN(m) ? null : m;
     saveDB(); renderDay();
+    showToast('👌 체중·체성분 저장 완료!');
   }
 
   function toggleRoutine(el) {
@@ -451,6 +480,7 @@
       day.routines = day.routines.filter(r => r !== val);
     }
     saveDB();
+    showToast('👌 루틴 체크 완료!');
   }
 
   function addShot() {
@@ -461,6 +491,7 @@
     ensureDay(dateInput.value).shots.push({ id: Date.now(), time, dose, site, memo });
     document.getElementById('shotMemo').value = '';
     saveDB(); renderDay();
+    showToast('👌 투약 기록 완료!');
   }
 
   function addMeal() {
@@ -471,6 +502,7 @@
     ensureDay(dateInput.value).meals.push({ id: Date.now(), time, type, text: text || type });
     document.getElementById('mealText').value = '';
     saveDB(); renderDay();
+    showToast('👌 식사 기록 완료!');
   }
 
   function getMealBadgeHtml(type) {
@@ -484,17 +516,20 @@
     const memo = document.getElementById('condMemo').value.trim();
     ensureDay(dateInput.value).condition = [...tags, memo].filter(Boolean).join(' · ');
     saveDB(); renderDay();
+    showToast('👌 컨디션 저장 완료!');
   }
 
   function addPoop(type) {
     ensureDay(dateInput.value).poops.push({ id: Date.now(), time: getNowTime(), type });
     saveDB(); renderDay();
+    showToast('👌 배변 기록 완료!');
   }
 
   function deleteItem(cat, id) {
     const day = ensureDay(dateInput.value);
     day[cat] = day[cat].filter(item => item.id !== id);
     saveDB(); renderDay();
+    showToast('👌 삭제되었어요!');
   }
 
   function renderDay() {
@@ -562,6 +597,7 @@
     let currentYear = new Date().getFullYear();
     let contextDate = null;
     let updatedDates = new Set();
+    let weightCount = 0;
 
     lines.forEach(line => {
       const l = line.trim();
@@ -609,6 +645,7 @@
 
       if (wMatch) {
         day.weight = parseFloat(wMatch[1]);
+        weightCount++;
         touched = true;
       }
 
@@ -641,7 +678,8 @@
 
     saveDB();
     renderDay();
-    document.getElementById('importResult').textContent = `✅ ${updatedDates.size}개 날짜의 기록이 반영되었습니다.`;
+    document.getElementById('importResult').textContent = `✅ ${updatedDates.size}개 날짜(체중 ${weightCount}건) 반영 완료!`;
+    showToast(`👌 ${updatedDates.size}개 날짜 반영 완료!`);
   }
 
   function getConcentrationOnDate(targetDateStr) {
@@ -898,6 +936,7 @@
     a.href = URL.createObjectURL(blob);
     a.download = `mounjaro_backup_${getTodayStr()}.json`;
     a.click();
+    showToast('👌 백업 파일 다운로드 완료!');
   }
 
   function importData(e) {
@@ -909,7 +948,7 @@
       db = parsed.db || parsed;
       if (parsed.settings) settings = parsed.settings;
       saveDB(); saveSettings(); renderDay();
-      alert('백업 데이터를 복원했습니다.');
+      showToast('👌 백업 복원 완료!');
     };
     reader.readAsText(file);
   }
