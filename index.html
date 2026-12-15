@@ -51,6 +51,13 @@
     background: var(--primary-light); color: var(--primary); font-weight: 700;
   }
   .badge-teal { background: var(--teal-light); color: var(--teal); }
+  .meal-tag {
+    display: inline-block; font-size: 11px; padding: 2px 7px; border-radius: 6px;
+    font-weight: 700; margin-right: 6px; vertical-align: middle;
+  }
+  .meal-clean { background: #ECFDF5; color: #059669; }
+  .meal-normal { background: #EFF6FF; color: #2563EB; }
+  .meal-binge { background: #FEF2F2; color: #DC2626; }
   .row { display: flex; gap: 8px; align-items: center; }
   .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 10px; }
   input[type="number"], input[type="text"], input[type="time"], select, textarea {
@@ -183,7 +190,12 @@
     </div>
 
     <div class="card">
-      <div class="card-title"><span>🥗 식사 메모</span></div>
+      <div class="card-title"><span>🥗 식사 메모 & 식단 체크</span></div>
+      <div class="chip-group" id="mealTypeChips">
+        <div class="chip active" data-val="클린식">🥗 클린식</div>
+        <div class="chip" data-val="일반식">🍚 일반식</div>
+        <div class="chip" data-val="폭식">🍔 폭식</div>
+      </div>
       <div class="row" style="margin-bottom:8px;">
         <input type="time" id="mealTime" style="width:125px;">
         <input type="text" id="mealText" placeholder="몇 시에 무엇을 먹었는지 메모">
@@ -440,11 +452,18 @@
 
   function addMeal() {
     const time = document.getElementById('mealTime').value || getNowTime();
+    const type = document.querySelector('#mealTypeChips .chip.active')?.dataset.val || '일반식';
     const text = document.getElementById('mealText').value.trim();
-    if (!text) return;
-    ensureDay(dateInput.value).meals.push({ id: Date.now(), time, text });
+    if (!text && !type) return;
+    ensureDay(dateInput.value).meals.push({ id: Date.now(), time, type, text: text || type });
     document.getElementById('mealText').value = '';
     saveDB(); renderDay();
+  }
+
+  function getMealBadgeHtml(type) {
+    if (!type) return '';
+    const cls = type === '클린식' ? 'meal-clean' : (type === '폭식' ? 'meal-binge' : 'meal-normal');
+    return `<span class="meal-tag ${cls}">${type}</span>`;
   }
 
   function saveCondition() {
@@ -507,7 +526,7 @@
 
     document.getElementById('mealList').innerHTML = day.meals.map(m => `
       <div class="log-item">
-        <div><span class="log-time">${m.time}</span>${m.text}</div>
+        <div><span class="log-time">${m.time}</span>${getMealBadgeHtml(m.type)}${m.text}</div>
         <button class="del-btn" onclick="deleteItem('meals', ${m.id})">✕</button>
       </div>
     `).join('');
@@ -660,7 +679,6 @@
 
     const pad = 34;
 
-    // 1. 반감기 농도 차트
     const concCanvas = document.getElementById('concChart');
     const cCtx = concCanvas.getContext('2d');
     cCtx.clearRect(0, 0, concCanvas.width, concCanvas.height);
@@ -685,7 +703,6 @@
     });
     cCtx.stroke();
 
-    // 2. 체중 차트 & 주차별 감량률
     const wDates = Object.keys(db).filter(d => db[d].weight !== null && db[d].weight !== undefined).sort();
     if (wDates.length > 0) {
       const sW = db[wDates[0]].weight;
@@ -729,7 +746,6 @@
       wCtx.stroke();
     }
 
-    // 3. 체성분 차트 (체지방률 · 골격근량)
     const compDates = Object.keys(db).filter(d => (db[d].fat !== null && db[d].fat !== undefined) || (db[d].muscle !== null && db[d].muscle !== undefined)).sort();
     const compCanvas = document.getElementById('compChart');
     const cpCtx = compCanvas.getContext('2d');
@@ -776,7 +792,6 @@
       cpCtx.fillText('체지방률 또는 골격근량 기록이 2일 이상 쌓이면 그래프가 표시됩니다.', 60, 135);
     }
 
-    // 4. 날짜별 요약
     const allDates = Object.keys(db).sort().reverse();
     document.getElementById('historyList').innerHTML = allDates.map(d => {
       const item = db[d];
@@ -785,7 +800,10 @@
       if (item.fat) parts.push(`지방 ${item.fat}%`);
       if (item.muscle) parts.push(`근육 ${item.muscle}kg`);
       if (item.shots?.length) parts.push(`💉 ${item.shots.map(s => s.dose + 'mg').join(',')}`);
-      if (item.meals?.length) parts.push(`🥗 식사 ${item.meals.length}건`);
+      if (item.meals?.length) {
+        const mealTypes = [...new Set(item.meals.map(m => m.type).filter(Boolean))];
+        parts.push(`🥗 ${mealTypes.length ? mealTypes.join('/') : `식사 ${item.meals.length}건`}`);
+      }
       if (item.poops?.length) parts.push(`💩 ${item.poops.length}회`);
       if (!parts.length && !item.condition) return '';
       return `
